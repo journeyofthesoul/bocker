@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
 set -o errexit -o nounset -o pipefail; shopt -s nullglob
 btrfs_path='/var/bocker' && cgroups='cpu,cpuacct,memory';
-[[ $# -gt 0 ]] && while [ "${1:0:2}" == '--' ]; do OPTION=${1:2}; [[ $OPTION =~ = ]] && declare "BOCKER_${OPTION/=*/}=${OPTION/*=/}" || declare "BOCKER_${OPTION}=x"; shift; done
+source utils/utils.sh
 
 function bocker_check() {
+	parse_input "$@"
 	btrfs subvolume list "$btrfs_path" | grep -qw "$1" && echo 0 || echo 1
 }
 
 function bocker_init() { #HELP Create an image from a directory:\nBOCKER init <directory>
+    parse_input "$@"
 	uuid="img_$(shuf -i 42002-42254 -n 1)"
 	if [[ -d "$1" ]]; then
 		[[ "$(bocker_check "$uuid")" == 0 ]] && bocker_run "$@"
@@ -21,6 +23,7 @@ function bocker_init() { #HELP Create an image from a directory:\nBOCKER init <d
 }
 
 function bocker_pull() { #HELP Pull an image from Docker Hub:\nBOCKER pull <name> <tag>
+    parse_input "$@"
 	token="$(curl -sL -o /dev/null -D- -H 'X-Docker-Token: true' "https://index.docker.io/v1/repositories/$1/images" | tr -d '\r' | awk -F ': *' '$1 == "X-Docker-Token" { print $2 }')"
 	registry='https://registry-1.docker.io/v1'
 	id="$(curl -sL -H "Authorization: Token $token" "$registry/repositories/$1/tags/$2" | sed 's/"//g')"
@@ -36,6 +39,7 @@ function bocker_pull() { #HELP Pull an image from Docker Hub:\nBOCKER pull <name
 }
 
 function bocker_rm() { #HELP Delete an image or container:\nBOCKER rm <image_id or container_id>
+    parse_input "$@"
 	[[ "$(bocker_check "$1")" == 1 ]] && echo "No container named '$1' exists" && exit 1
 	btrfs subvolume delete "$btrfs_path/$1" > /dev/null
 	cgdelete -g "$cgroups:/$1" &> /dev/null || true
@@ -43,6 +47,7 @@ function bocker_rm() { #HELP Delete an image or container:\nBOCKER rm <image_id 
 }
 
 function bocker_images() { #HELP List images:\nBOCKER images
+    parse_input "$@"
 	echo -e "IMAGE_ID\t\tSOURCE"
 	for img in "$btrfs_path"/img_*; do
 		img=$(basename "$img")
@@ -51,6 +56,7 @@ function bocker_images() { #HELP List images:\nBOCKER images
 }
 
 function bocker_ps() { #HELP List containers:\nBOCKER ps
+    parse_input "$@"
 	echo -e "CONTAINER_ID\t\tCOMMAND"
 	for ps in "$btrfs_path"/ps_*; do
 		ps=$(basename "$ps")
@@ -59,6 +65,7 @@ function bocker_ps() { #HELP List containers:\nBOCKER ps
 }
 
 function bocker_run() { #HELP Create a container:\nBOCKER run <image_id> <command>
+    parse_input "$@"
 	uuid="ps_$(shuf -i 42002-42254 -n 1)"
 	[[ "$(bocker_check "$1")" == 1 ]] && echo "No image named '$1' exists" && exit 1
 	[[ "$(bocker_check "$uuid")" == 0 ]] && echo "UUID conflict, retrying..." && bocker_run "$@" && return
@@ -90,6 +97,7 @@ function bocker_run() { #HELP Create a container:\nBOCKER run <image_id> <comman
 }
 
 function bocker_exec() { #HELP Execute a command in a running container:\nBOCKER exec <container_id> <command>
+    parse_input "$@"
 	[[ "$(bocker_check "$1")" == 1 ]] && echo "No container named '$1' exists" && exit 1
 	cid="$(ps o ppid,pid | grep "^$(ps o pid,cmd | grep -E "^\ *[0-9]+ unshare.*$1" | awk '{print $1}')" | awk '{print $2}')"
 	[[ ! "$cid" =~ ^\ *[0-9]+$ ]] && echo "Container '$1' exists but is not running" && exit 1
@@ -97,11 +105,13 @@ function bocker_exec() { #HELP Execute a command in a running container:\nBOCKER
 }
 
 function bocker_logs() { #HELP View logs from a container:\nBOCKER logs <container_id>
+    parse_input "$@"
 	[[ "$(bocker_check "$1")" == 1 ]] && echo "No container named '$1' exists" && exit 1
 	cat "$btrfs_path/$1/$1.log"
 }
 
 function bocker_commit() { #HELP Commit a container to an image:\nBOCKER commit <container_id> <image_id>
+    parse_input "$@"
 	[[ "$(bocker_check "$1")" == 1 ]] && echo "No container named '$1' exists" && exit 1
 	[[ "$(bocker_check "$2")" == 1 ]] && echo "No image named '$2' exists" && exit 1
 	bocker_rm "$2" && btrfs subvolume snapshot "$btrfs_path/$1" "$btrfs_path/$2" > /dev/null
@@ -109,6 +119,7 @@ function bocker_commit() { #HELP Commit a container to an image:\nBOCKER commit 
 }
 
 function bocker_help() { #HELP Display this message:\nBOCKER help
+    parse_input "$@"
 	sed -n "s/^.*#HELP\\s//p;" < "$1" | sed "s/\\\\n/\n\t/g;s/$/\n/;s!BOCKER!${1/!/\\!}!g"
 }
 
